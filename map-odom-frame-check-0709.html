@@ -56,14 +56,14 @@
 <body>
 <div class="wrap">
   <p class="eyebrow">Estimation TF · map→odom / odom→base_link · real rosbag 0709 · full GTSAM+IEKF stack</p>
-  <h1>On the real rosbag the transforms are <span class="g">correct</span> — the sim x/y reversal is a <span class="b">convention mismatch</span>, not an estimator bug</h1>
-  <p class="lede">Ran the real <code>estimator_node</code> + <code>local_odometry_node</code> stack on bag 0709 and compared three horizontal trajectories: GTSAM's global path (<code>map→base_link</code>), the IEKF's local path (<code>odom→base_link</code>), and an independent DVL dead-reckoning ("real movement"). <b>All three coincide</b> — dominant +x ≈ 5.6&nbsp;m — and <code>map→odom</code> is a tiny bounded correction (≤ 0.2&nbsp;m). No x/y reversal on hardware data. The sim swap comes from the IMU attitude convention: the estimator re-references the AHRS <b>NED→ENU</b>, which is right for the real VN-100 (<code>use_enu:false</code>), but Isaac Sim publishes <b>ENU</b> already, so the conversion is applied twice and x↔y swap.</p>
+  <h1>On the real bag the transforms are <span class="g">correct</span> — and the sim IMU <span class="g">mimics the VN-100</span>, so the sim x/y reversal is <span class="b">not the IMU convention</span></h1>
+  <p class="lede">Ran the real <code>estimator_node</code> + <code>local_odometry_node</code> stack on bag 0709 and compared three horizontal trajectories: GTSAM's global path (<code>map→base_link</code>), the IEKF's local path (<code>odom→base_link</code>), and an independent DVL dead-reckoning ("real movement"). <b>All three coincide</b> — dominant +x ≈ 5.6&nbsp;m — and <code>map→odom</code> is a tiny bounded correction (≤ 0.2&nbsp;m). No x/y reversal on hardware data. And the sim IMU matches hardware: orientation is published in <b>NED</b> (Isaac re-references its native ENU→NED at the publish boundary, mimicking <code>use_enu:false</code>), accel/gyro in <b>FLU body</b>. So the estimator's <code>orientation_input_ned=True</code> is correct in sim too — the two conversions cancel. The IMU path is therefore <b>ruled out</b>; whatever reverses x/y in sim is a different sim-vs-real difference (the DVL twist frame or the static TF tree are the prime suspects), which needs a sim bag to pin down.</p>
 
   <div class="stats">
     <div class="stat"><div class="k">Real-bag x/y reversal</div><div class="v"><span class="g">none</span></div><div class="note">GTSAM ≈ IEKF ≈ DVL DR</div></div>
     <div class="stat"><div class="k">map→odom correction</div><div class="v mono"><span class="g">≤ 0.2 m</span></div><div class="note">bounded, not tracking motion</div></div>
     <div class="stat"><div class="k">GTSAM vs real path</div><div class="v mono"><span class="g" id="rmse">–</span></div><div class="note">RMSE over the run</div></div>
-    <div class="stat"><div class="k">Sim reversal cause</div><div class="v"><span class="b">double NED→ENU</span></div><div class="note">sim IMU is ENU, not NED</div></div>
+    <div class="stat"><div class="k">Sim IMU convention</div><div class="v"><span class="g">NED = hardware</span></div><div class="note">IMU ruled out; cause is elsewhere</div></div>
   </div>
 
   <div class="panels">
@@ -75,7 +75,7 @@
         <span><i class="dash"></i>DVL dead-reckoning (real movement)</span>
         <span><i style="background:var(--good)"></i>IEKF odom→base_link</span>
         <span><i style="background:var(--good2)"></i>GTSAM map→base_link</span>
-        <span><i class="bad"></i>what sim shows (x/y swapped)</span>
+        <span><i class="bad"></i>x↔y swap (illustration, not sim data)</span>
       </div>
     </div>
     <div class="card">
@@ -90,10 +90,10 @@
   </div>
 
   <div class="explain">
-    <h3>Why sim reverses x/y and the real bag doesn't</h3>
-    <p>Both filters build their ENU world (x=East, y=North, z=Up) from the IMU's reported attitude. The VN-100 driver runs <code>use_enu: false</code>, so on hardware the AHRS quaternion is <b>NED</b> (x=North, y=East, z=Down). The estimator therefore applies <code>_NED_TO_ENU</code> (<code>imu.orientation_input_ned: true</code>) — swap x↔y, negate z — to get a correct ENU world. Verified above: the resulting path matches the DVL dead-reckoning and the IEKF exactly.</p>
-    <p>Isaac Sim's IMU plugin publishes attitude in <b>ENU</b> already (ROS REP-103). Feeding that into the same estimator, still with <code>orientation_input_ned: true</code>, applies the NED→ENU rotation <b>a second time</b>. That rotation is 180° about the x=y diagonal, so the world x and y axes swap: a forward (+x) run is estimated as +y. <code>map→odom = map_T_base · odom_T_base⁻¹</code> then inherits the swap and looks reversed relative to the true motion.</p>
-    <div class="fix"><b>Sim fix:</b> set <code>imu.orientation_input_ned: false</code> for the simulation (the sim IMU is already ENU, so no re-reference is needed) — or configure the sim IMU bridge to publish NED like the real driver. Hardware config is unchanged. Both <code>estimator_node</code> and <code>local_odometry_node</code> expose the flag.</div>
+    <h3>The IMU convention is the same in sim and hardware — so it is not the cause</h3>
+    <p>Both filters build their ENU world (x=East, y=North, z=Up) from the IMU's reported attitude. The VN-100 driver runs <code>use_enu: false</code>, so on hardware the AHRS quaternion is <b>NED</b> (x=North, y=East, z=Down). The estimator applies <code>_NED_TO_ENU</code> (<code>imu.orientation_input_ned: true</code>) — swap x↔y, negate z — to recover ENU. Verified above: the resulting path matches the DVL dead-reckoning and the IEKF exactly.</p>
+    <p>The sim mirrors this. Isaac's <code>IMUSensor</code> is natively ENU, but its <code>update()</code> re-references the world side <b>ENU→NED</b> (<code>_ENU_NED_SWAP</code>) before publishing, so the sim IMU orientation is <b>NED, like the VN-100</b>; accel/gyro stay <b>FLU body</b> (<code>imu_link ≡ base_link</code>, ~+9.81&nbsp;m/s² up at rest). The sim's ENU→NED and the estimator's NED→ENU are the <b>same involution</b> (M·M = I), so they cancel and the estimator recovers the true ENU attitude. The sim runs the same convention as hardware, handled correctly in both.</p>
+    <div class="fix"><b>So the IMU is not the sim reversal's cause — and do <i>not</i> flip <code>imu.orientation_input_ned</code> in sim</b> (the sim IMU is NED, so <code>true</code> is right; setting it false would break sim). The estimator is verified correct on hardware. To find the sim reversal, capture a short sim bag (<code>/barracuda/vectornav/imu</code>, <code>/barracuda/dvl/odometry</code>, <code>/tf_static</code>) and run this same GTSAM-vs-DVL-DR check; the first things to compare against the real bag are the <b>DVL twist frame / axes</b> and the <b>static TF tree</b>.</div>
   </div>
 
   <div class="foot">
